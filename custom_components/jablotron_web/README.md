@@ -1,4 +1,4 @@
-# Jablotron Web Integration for Home Assistant
+# Jablotron Cloud Integration for Home Assistant
 
 Custom Home Assistant integration for Jablotron JA-100 alarm systems. It uses
 the MyJABLOTRON mobile API v2.2 (`api.jablonet.net`) — the same API as the
@@ -59,8 +59,8 @@ non-browser clients, so there is no browser-style web login.
 1. **HACS → Integrations → ⋮ → Custom repositories**
    - Repository: `https://github.com/hranicka/ha-jablotron`
    - Category: Integration
-2. Install **Jablotron Web** from HACS and restart Home Assistant
-3. **Settings → Devices & Services → Add Integration → Jablotron Web**
+2. Install **Jablotron Cloud** from HACS and restart Home Assistant
+3. **Settings → Devices & Services → Add Integration → Jablotron Cloud**
 
 ### Manual Installation
 
@@ -89,7 +89,7 @@ the username); adding another entry for the same email aborts with
 optional `service_id` to select it, and change `service_id` in Options to
 switch to another service on the same account.
 
-Options (**Settings → Devices & Services → Jablotron Web → Configure**) let
+Options (**Settings → Devices & Services → Jablotron Cloud → Configure**) let
 you update credentials/service/PGM code (changes to credentials/service are
 validated via the API before saving; blank password keeps the current one;
 username/service_id/pgm_code input is trimmed, while non-empty passwords are
@@ -100,7 +100,7 @@ rejects credentials.
 ## Services
 
 ```yaml
-# Reload all Jablotron Web entries (also discovers new entities)
+# Reload all Jablotron Cloud entries (also discovers new entities)
 service: jablotron_web.reload
 
 # Force an immediate data refresh

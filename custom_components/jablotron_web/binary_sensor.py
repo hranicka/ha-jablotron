@@ -1,4 +1,4 @@
-"""Binary sensor platform for Jablotron Web."""
+"""Binary sensor platform for Jablotron Cloud."""
 import logging
 from typing import Any
 

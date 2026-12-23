@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Konfigurace Jablotron Web",
+        "title": "Konfigurace Jablotron Cloud",
         "description": "Zadejte přihlašovací údaje k Jablotron",
         "data": {
           "username": "Email",
@@ -28,7 +28,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Možnosti Jablotron Web",
+        "title": "Možnosti Jablotron Cloud",
         "description": "Aktualizujte konfiguraci. Nechte heslo prázdné pro zachování stávajícího hesla.",
         "data": {
           "username": "Email",

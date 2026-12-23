@@ -1,4 +1,4 @@
-"""Jablotron Web integration for Home Assistant."""
+"""Jablotron Cloud integration for Home Assistant."""
 import logging
 import time
 from datetime import timedelta
@@ -78,7 +78,7 @@ class JablotronDataCoordinator(DataUpdateCoordinator):
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up Jablotron Web from a config entry."""
+    """Set up Jablotron Cloud from a config entry."""
 
     username = entry.data["username"]
     password = entry.data["password"]

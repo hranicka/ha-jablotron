@@ -1,4 +1,4 @@
-# Jablotron Web Integration for Home Assistant
+# Jablotron Cloud Integration for Home Assistant
 
 Home Assistant integration for Jablotron JA-100 alarm systems via the MyJABLOTRON mobile API v2.2 (`api.jablonet.net`), the same API the official mobile app uses. The old `www.jablonet.net` web API is closed to non-browser clients.
 
@@ -29,7 +29,7 @@ Home Assistant integration for Jablotron JA-100 alarm systems via the MyJABLOTRO
 
 1. Add custom repository: **HACS → Integrations → ⋮ → Custom repositories** → `https://github.com/hranicka/ha-jablotron` (Integration)
 2. Install from HACS integration browser → restart Home Assistant
-3. Configure: **Settings → Devices & Services → Add Integration → Jablotron Web**
+3. Configure: **Settings → Devices & Services → Add Integration → Jablotron Cloud**
 
 ### Manual Installation
 

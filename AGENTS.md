@@ -1,6 +1,6 @@
 # AGENTS — Navigation Guide
 
-This file helps LLM agents navigate the Jablotron Web integration codebase efficiently. Read these files before making changes or answering questions.
+This file helps LLM agents navigate the Jablotron Cloud integration codebase efficiently. Read these files before making changes or answering questions.
 
 ## Documentation Quick Map
 

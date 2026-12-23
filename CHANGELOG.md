@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Renamed the integration display name from **Jablotron Web** to **Jablotron Cloud** in Home Assistant, HACS metadata, config/options UI, logs, and documentation. The internal domain (`jablotron_web`), config entries, services (`jablotron_web.reload` / `jablotron_web.update`), and storage paths are unchanged for backward compatibility.
+
 ## 0.3.0 - 2026-12-23
 
 ### Fixed

@@ -1,4 +1,4 @@
-"""Config flow for Jablotron Web integration."""
+"""Config flow for Jablotron Cloud integration."""
 from __future__ import annotations
 
 import logging
@@ -21,7 +21,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Jablotron Web."""
+    """Handle a config flow for Jablotron Cloud."""
 
     VERSION = 1
 
@@ -254,7 +254,7 @@ class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class JablotronOptionsFlowHandler(config_entries.OptionsFlow):
-    """Handle options flow for Jablotron Web.
+    """Handle options flow for Jablotron Cloud.
 
     The config entry is provided by the base class (`OptionsFlow.config_entry`)
     since HA 2024.11; it must not be stored manually.

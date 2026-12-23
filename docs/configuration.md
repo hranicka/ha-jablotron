@@ -2,9 +2,9 @@
 
 ## Setup (Config Flow)
 
-The config flow runs when a user adds the `Jablotron Web` integration through Home Assistant UI:
+The config flow runs when a user adds the `Jablotron Cloud` integration through Home Assistant UI:
 
-1. **Settings → Devices & Services → Add Integration → Jablotron Web**
+1. **Settings → Devices & Services → Add Integration → Jablotron Cloud**
 
 ### Step 1 — Credentials
 
@@ -111,15 +111,15 @@ The project is a HACS custom repository:
 
 1. **HACS → Integrations → Three dots → Custom repositories**
 2. URL: `https://github.com/hranicka/ha-jablotron`, Category: Integration
-3. **HACS → Integrations → Search "Jablotron Web" → Download**
+3. **HACS → Integrations → Search "Jablotron Cloud" → Download**
 4. Restart Home Assistant
-5. Settings → Devices & Services → Add Integration → Jablotron Web
+5. Settings → Devices & Services → Add Integration → Jablotron Cloud
 
 Metadata in `hacs.json`:
 
 ```json
 {
-  "name": "Jablotron Web",
+  "name": "Jablotron Cloud",
   "render_readme": true,
   "filename": "jablotron_web.zip",
   "homeassistant": "2025.12.0",
@@ -140,7 +140,7 @@ Two services are available after setup:
 
 ### `jablotron_web.reload`
 
-Reloads all Jablotron Web config entries. Use after upgrading the component or changing configuration (e.g., adding `pgm_code` or enabling new devices). Entities are only discovered during setup/reload, so new sensors or PGMs are not picked up until a reload.
+Reloads all Jablotron Cloud config entries. Use after upgrading the component or changing configuration (e.g., adding `pgm_code` or enabling new devices). Entities are only discovered during setup/reload, so new sensors or PGMs are not picked up until a reload.
 
 ```yaml
 service: jablotron_web.reload

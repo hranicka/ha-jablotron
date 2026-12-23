@@ -1,4 +1,4 @@
-"""Services for Jablotron Web integration."""
+"""Services for Jablotron Cloud integration."""
 import logging
 
 import voluptuous as vol
@@ -17,25 +17,25 @@ SERVICE_UPDATE_SCHEMA = vol.Schema({})
 
 
 async def async_setup_services(hass: HomeAssistant) -> None:
-    """Set up services for Jablotron Web integration."""
+    """Set up services for Jablotron Cloud integration."""
 
     async def async_reload_integration(call: ServiceCall) -> None:
-        """Reload all Jablotron Web config entries."""
-        _LOGGER.info("Reloading Jablotron Web integration")
+        """Reload all Jablotron Cloud config entries."""
+        _LOGGER.info("Reloading Jablotron Cloud integration")
 
         # Get all config entries for this integration
         entries = hass.config_entries.async_entries(DOMAIN)
 
         if not entries:
-            _LOGGER.warning("No Jablotron Web integrations found to reload")
+            _LOGGER.warning("No Jablotron Cloud integrations found to reload")
             return
 
         # Reload each entry
         for entry in entries:
-            _LOGGER.info("Reloading Jablotron Web entry: %s", entry.title)
+            _LOGGER.info("Reloading Jablotron Cloud entry: %s", entry.title)
             await hass.config_entries.async_reload(entry.entry_id)
 
-        _LOGGER.info("Reloaded %d Jablotron Web integration(s)", len(entries))
+        _LOGGER.info("Reloaded %d Jablotron Cloud integration(s)", len(entries))
 
     async def async_trigger_update(call: ServiceCall) -> None:
         """Trigger an immediate update of all Jablotron coordinators."""
@@ -43,7 +43,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Get all entries
         if DOMAIN not in hass.data:
-            _LOGGER.warning("No Jablotron Web integrations found")
+            _LOGGER.warning("No Jablotron Cloud integrations found")
             return
 
         # Trigger refresh for all coordinators
@@ -73,7 +73,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
 
 async def async_unload_services(hass: HomeAssistant) -> None:
-    """Unload services for Jablotron Web integration."""
+    """Unload services for Jablotron Cloud integration."""
     hass.services.async_remove(DOMAIN, SERVICE_RELOAD)
     hass.services.async_remove(DOMAIN, SERVICE_UPDATE)
 

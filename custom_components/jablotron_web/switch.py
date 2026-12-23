@@ -1,4 +1,4 @@
-"""Switch platform for Jablotron Web."""
+"""Switch platform for Jablotron Cloud."""
 import logging
 import time
 from typing import Any

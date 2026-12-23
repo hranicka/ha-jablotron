@@ -1,4 +1,4 @@
-"""Constants for Jablotron Web integration."""
+"""Constants for Jablotron Cloud integration."""
 
 DOMAIN = "jablotron_web"
 

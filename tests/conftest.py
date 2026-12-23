@@ -1,4 +1,4 @@
-"""Shared pytest setup for the Jablotron Web integration tests.
+"""Shared pytest setup for the Jablotron Cloud integration tests.
 
 Tests run without Home Assistant installed. A synthetic package loads only the
 pure modules under test (``const``, ``v22_adapter`` and ``jablotron_client``)
