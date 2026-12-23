@@ -139,11 +139,15 @@ class JablotronSectionBinarySensor(CoordinatorEntity, BinarySensorEntity):
             and "sekce" in self.coordinator.data
             and self._section_id in self.coordinator.data["sekce"]
         ):
-            try:
-                # Section is "armed" when stav == 1, "disarmed" when stav == 0
-                return self.coordinator.data["sekce"][self._section_id]["stav"] == 1
-            except (KeyError, TypeError):
+            section_data = self.coordinator.data["sekce"][self._section_id]
+            if not isinstance(section_data, dict):
                 return None
+            # Section is "armed" when stav == 1, "disarmed" when stav == 0;
+            # unknown/missing state must stay None rather than reporting on.
+            stav = section_data.get("stav")
+            if stav not in (0, 1):
+                return None
+            return bool(stav)
         return None
 
     @property
@@ -216,11 +220,15 @@ class JablotronPGMBinarySensor(CoordinatorEntity, BinarySensorEntity):
             and "pgm" in self.coordinator.data
             and self._pgm_id in self.coordinator.data["pgm"]
         ):
-            try:
-                # PGM is "on" when stav == 1, "off" when stav == 0
-                return self.coordinator.data["pgm"][self._pgm_id]["stav"] == 1
-            except (KeyError, TypeError):
+            pgm_data = self.coordinator.data["pgm"][self._pgm_id]
+            if not isinstance(pgm_data, dict):
                 return None
+            # PGM is "on" when stav == 1, "off" when stav == 0; unknown/missing
+            # state must stay None rather than reporting on.
+            stav = pgm_data.get("stav")
+            if stav not in (0, 1):
+                return None
+            return bool(stav)
         return None
 
     @property
@@ -282,11 +290,15 @@ class JablotronPIRBinarySensor(CoordinatorEntity, BinarySensorEntity):
             and "pir" in self.coordinator.data
             and self._pir_id in self.coordinator.data["pir"]
         ):
-            try:
-                # PIR is "active" when active == 1
-                return self.coordinator.data["pir"][self._pir_id]["active"] == 1
-            except (KeyError, TypeError):
+            pir_data = self.coordinator.data["pir"][self._pir_id]
+            if not isinstance(pir_data, dict):
                 return None
+            # PIR is "active" when active == 1; unknown/missing state must
+            # stay None rather than reporting motion detected.
+            active = pir_data.get("active")
+            if active not in (0, 1):
+                return None
+            return bool(active)
         return None
 
     @property

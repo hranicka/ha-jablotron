@@ -16,7 +16,9 @@ Facts confirmed against a live account (2026-09-08 probes):
 - PIR motion data does not exist in v2.2 (probed data_types pir/peripheral/
   device/camera/window — all empty) → `pir` stays empty.
 - PGM `reaction` (bistable vs pulse) is not reported → defaults to
-  `pgorSwitchOnOff`; only the rare retry-after-relogin pulse guard is lost.
+  `pgorSwitchOnOff`. Because a pulse output cannot be distinguished from a
+  bistable one, switch control conservatively disables automatic retry after
+  re-login for ALL PGM commands so a pulse is never fired twice.
 - dataUpdate's thermometer values are a STALE cache (the string "unknown"
   for online peripheries); live readings come from thermoDevicesGet.json
   (data.states[] with object-device-id, temperature, last-temperature-time)
@@ -57,9 +59,18 @@ def _legacy_key(segment_id: str, prefix: str) -> str:
     return segment_id
 
 
-def _segment_stav(segment_state: Any) -> int:
-    """Map segment_state to legacy stav 0/1 (anything but "unset" is on)."""
-    return PGM_STATE_OFF if segment_state == "unset" else PGM_STATE_ON
+def _segment_stav(segment_state: Any) -> int | None:
+    """Map segment_state to legacy stav 0/1; unknown/missing → None.
+
+    Only confirmed v2.2 states are mapped: "unset" is off and
+    "set"/"partialSet" are on. Anything else yields None so platforms expose
+    an unknown state instead of claiming the segment/PGM is on.
+    """
+    if segment_state == "unset":
+        return PGM_STATE_OFF
+    if segment_state in ("set", "partialSet"):
+        return PGM_STATE_ON
+    return None
 
 
 def _first_temperature(segment: dict[str, Any]) -> tuple[float | None, int | None]:
@@ -91,6 +102,8 @@ def _adapt_section(result: dict[str, Any], segment: dict[str, Any], segment_id: 
         "stav": _segment_stav(segment.get("segment_state")),
         "nazev": str(segment.get("segment_name") or ""),
         "stateName": segment_id,
+        # Legacy field kept for compatibility; not derived from a confirmed
+        # v2.2 field, so retain the historical constant.
         "active": 1,
     }
 
@@ -216,27 +229,45 @@ def _adapt_pir(result: dict[str, Any], segment: dict[str, Any], segment_id: str)
 def _controls_allowed(entry: dict[str, Any]) -> bool:
     """Whether the account may control PG outputs at all.
 
-    Combines `service_information.service_readonly` (must be false) with
-    `service_permissions.controls_pgs` (must be true). Missing fields
-    default to allowed — a degraded payload should not silently strip
-    switches.
+    Safe deny-by-default: control requires an explicit
+    `service_information.service_readonly` of false/0 AND an explicit
+    `service_information.service_permissions.controls_pgs` of true/1.
+    Missing or malformed fields deny control instead of silently granting it.
     """
-    info = entry.get("service_information") or {}
-    if info.get("service_readonly") is True:
+    info = entry.get("service_information") if isinstance(entry, dict) else None
+    if not isinstance(info, dict):
         return False
-    permissions = info.get("service_permissions") or {}
-    if permissions.get("controls_pgs") is False:
+    if info.get("service_readonly") not in (False, 0):
+        return False
+    permissions = info.get("service_permissions")
+    if not isinstance(permissions, dict):
+        return False
+    if permissions.get("controls_pgs") not in (True, 1):
         return False
     return True
 
 
-def _pick_service_entry(payload: dict[str, Any], service_id: str) -> dict[str, Any] | None:
-    """Find the service_data entry for service_id (fall back to the first)."""
-    service_data = ((payload.get("data") or {}).get("service_data")) or []
+def _pick_service_entry(payload: Any, service_id: str) -> dict[str, Any] | None:
+    """Find the service_data entry whose service_id matches exactly.
+
+    Compares as strings; returns None when the payload is malformed or no
+    entry matches. Never falls back to another service's data.
+    """
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    service_data = data.get("service_data")
+    if not isinstance(service_data, list):
+        return None
     for entry in service_data:
-        if str(entry.get("service_id")) == str(service_id):
+        if not isinstance(entry, dict):
+            continue
+        entry_id = entry.get("service_id")
+        if entry_id is not None and str(entry_id) == str(service_id):
             return entry
-    return service_data[0] if service_data else None
+    return None
 
 
 def adapt_data_update(
@@ -255,6 +286,11 @@ def adapt_data_update(
 
     Always returns all four item dicts (possibly empty) plus `permissions`
     and `timeStamp`, so consumers can rely on the keys being present.
+
+    Raises:
+        ValueError: if no service_data entry matches `service_id` (including
+            empty or malformed service_data). There is no fallback to another
+            service's data.
     """
     result: dict[str, Any] = {
         "status": 200,
@@ -268,7 +304,9 @@ def adapt_data_update(
 
     entry = _pick_service_entry(payload, service_id)
     if entry is None:
-        return result
+        raise ValueError(
+            f"Service ID {service_id} not found in dataUpdate response"
+        )
 
     controls_allowed = _controls_allowed(entry)
     live_thermo = thermo_state_map(thermo_payload)

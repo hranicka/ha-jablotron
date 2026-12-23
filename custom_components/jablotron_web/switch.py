@@ -6,11 +6,12 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, CONF_PGM_CODE, PGM_REACTION_PULSE, PGM_SWITCHABLE_REACTIONS
+from .const import DOMAIN, CONF_PGM_CODE, PGM_SWITCHABLE_REACTIONS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,9 +58,6 @@ async def async_setup_entry(
                         entry.entry_id,
                         pgm_id,
                         pgm_name,
-                        # A pulse output must not be re-fired if the command
-                        # has to be retried after a session recovery
-                        is_idempotent=reaction != PGM_REACTION_PULSE,
                     )
                 )
             elif reaction in PGM_SWITCHABLE_REACTIONS:
@@ -81,7 +79,6 @@ class JablotronPGMSwitch(CoordinatorEntity, SwitchEntity):
         entry_id: str,
         pgm_id: str,
         pgm_name: str,
-        is_idempotent: bool = True,
     ) -> None:
         """Initialize the switch."""
         super().__init__(coordinator)
@@ -90,7 +87,6 @@ class JablotronPGMSwitch(CoordinatorEntity, SwitchEntity):
         self._attr_name = f"Jablotron {pgm_name}"
         self._attr_unique_id = f"{entry_id}_pgm_switch_{pgm_id}"
         self._entry_id = entry_id
-        self._is_idempotent = is_idempotent
         self._optimistic_state: bool | None = None
 
     @property
@@ -120,11 +116,15 @@ class JablotronPGMSwitch(CoordinatorEntity, SwitchEntity):
             and "pgm" in self.coordinator.data
             and self._pgm_id in self.coordinator.data["pgm"]
         ):
-            try:
-                # PGM is "on" when stav == 1, "off" when stav == 0
-                return self.coordinator.data["pgm"][self._pgm_id]["stav"] == 1
-            except (KeyError, TypeError):
+            pgm_data = self.coordinator.data["pgm"][self._pgm_id]
+            if not isinstance(pgm_data, dict):
                 return None
+            # PGM is "on" when stav == 1, "off" when stav == 0; unknown/missing
+            # state must stay None rather than being reported as on/off.
+            stav = pgm_data.get("stav")
+            if stav not in (0, 1):
+                return None
+            return bool(stav)
         return None
 
     async def _async_control_pgm(self, turn_on: bool) -> None:
@@ -143,21 +143,47 @@ class JablotronPGMSwitch(CoordinatorEntity, SwitchEntity):
 
             _LOGGER.debug("Turning %s PGM %s, state frozen during operation", action, self._pgm_id)
             response = await self._client.control_pgm(
-                self._pgm_id, command, retry_on_relogin=self._is_idempotent
+                self._pgm_id,
+                command,
+                # v2.2 does not report PGM reaction type, so a pulse output
+                # cannot be distinguished from a bistable one. Never retry
+                # automatically after a session recovery: retrying a pulse
+                # would fire the output twice.
+                retry_on_relogin=False,
             )
             _LOGGER.info("PGM %s control response: %s", self._pgm_id, response)
 
             # Cache the reported result so the state is correct even before
             # the next coordinator poll
-            new_state = response.get("result") if response else None
-            if not isinstance(new_state, int) or new_state not in (0, 1):
-                _LOGGER.warning("Invalid result in PGM %s response: %r", self._pgm_id, new_state)
-            elif not self.coordinator.set_pgm_state(
+            if not isinstance(response, dict):
+                raise HomeAssistantError(
+                    f"Failed to turn {action} PGM {self._pgm_id}: "
+                    f"malformed control response {response!r}"
+                )
+            new_state = response.get("result")
+            if (
+                not isinstance(new_state, int)
+                or isinstance(new_state, bool)
+                or new_state not in (0, 1)
+            ):
+                raise HomeAssistantError(
+                    f"Failed to turn {action} PGM {self._pgm_id}: "
+                    f"invalid result {new_state!r} in control response"
+                )
+            if not self.coordinator.set_pgm_state(
                 self._pgm_id, new_state, response.get("ts") or int(time.time())
             ):
-                _LOGGER.warning("Could not cache PGM %s state after control", self._pgm_id)
+                raise HomeAssistantError(
+                    f"Failed to turn {action} PGM {self._pgm_id}: "
+                    "could not cache PGM state after control"
+                )
+        except HomeAssistantError:
+            raise
         except Exception as err:
             _LOGGER.error("Failed to turn %s PGM %s: %s", action, self._pgm_id, err, exc_info=True)
+            raise HomeAssistantError(
+                f"Failed to turn {action} PGM {self._pgm_id}: {err}"
+            ) from err
         finally:
             # Unfreeze: the state reported by coordinator data applies again
             self._optimistic_state = None
