@@ -138,7 +138,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Start the first refresh. THIS MUST be done before setting up platforms
     # that rely on the data to be present.
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        await client.async_close()
+        raise
 
     # Initialize hass.data safely after refresh succeeds
     hass.data.setdefault(DOMAIN, {})
@@ -149,9 +153,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    except Exception as err:
+    except BaseException as err:
         _LOGGER.error("Forward entry setups failed: %s", err)
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+        try:
+            await client.async_close()
+        finally:
+            hass.data[DOMAIN].pop(entry.entry_id, None)
         raise
 
     # Register services with race condition protection

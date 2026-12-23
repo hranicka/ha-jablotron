@@ -61,6 +61,10 @@ class JablotronSessionError(JablotronError):
     """Exception for session errors that can be resolved by re-login."""
 
 
+class JablotronControlError(JablotronError):
+    """Exception for rejected control commands (not fixed by re-login)."""
+
+
 class JablotronClient:
     """Client for the Jablotron MyJABLOTRON API v2.2 with session management."""
 
@@ -167,16 +171,35 @@ class JablotronClient:
     # ===== v2.2 helpers =====
 
     @staticmethod
-    def _parse_json_object(text: str | None) -> dict[str, Any]:
-        """Parse a response body as a JSON object (empty dict on failure)."""
-        if not text:
-            return {}
+    def _parse_json_object(
+        text: str | None, context: str = "API response"
+    ) -> dict[str, Any]:
+        """Parse a response body, requiring a non-empty JSON object.
+
+        Raises:
+            JablotronNetworkError: On empty, invalid, non-object, or empty-object
+                response bodies.
+        """
+        if not text or not text.strip():
+            _LOGGER.error("%s: empty response body", context)
+            raise JablotronNetworkError(f"{context}: empty response body")
         try:
             parsed = json.loads(text)
         except json.JSONDecodeError:
-            _LOGGER.error("Invalid JSON response: %s", text[:200])
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
+            _LOGGER.error("%s: invalid JSON response: %s", context, text[:200])
+            raise JablotronNetworkError(
+                f"{context}: invalid JSON response"
+            ) from None
+        if not isinstance(parsed, dict) or not parsed:
+            _LOGGER.error(
+                "%s: expected a non-empty JSON object, got %s",
+                context,
+                type(parsed).__name__,
+            )
+            raise JablotronNetworkError(
+                f"{context}: response is not a non-empty JSON object"
+            )
+        return parsed
 
     @staticmethod
     def _first_error_code(payload: dict[str, Any]) -> str | None:
@@ -199,6 +222,25 @@ class JablotronClient:
             raise JablotronSessionError(
                 f"{context}: session expired (HTTP {http_status}, {error_code or 'no error code'})"
             )
+
+    def _parse_api_response(
+        self, http_status: int, text: str, context: str
+    ) -> dict[str, Any]:
+        """Strictly parse an API response and check for session expiry.
+
+        HTTP 401 stays a session error even when the body is empty or malformed,
+        so a dead session still goes through re-login recovery.
+        """
+        try:
+            payload = self._parse_json_object(text, context)
+        except JablotronNetworkError:
+            if http_status == 401:
+                raise JablotronSessionError(
+                    f"{context}: session expired (HTTP 401, invalid response body)"
+                ) from None
+            raise
+        self._check_api_errors(http_status, payload, context)
+        return payload
 
     def _get_common_headers(self) -> dict[str, str]:
         """Headers imitating the official MyJABLOTRON mobile client."""
@@ -258,19 +300,59 @@ class JablotronClient:
             # delay only for JablotronSessionError.
             _LOGGER.error("Login failed due to network/session error: %s", err)
             raise JablotronSessionError(f"Login failed: {err}") from err
-        payload = self._parse_json_object(text)
+
+        payload: dict[str, Any] = {}
+        parse_error: JablotronNetworkError | None = None
+        try:
+            payload = self._parse_json_object(text, "Login")
+        except JablotronNetworkError as err:
+            parse_error = err
         error_code = self._first_error_code(payload)
 
-        if status == 200 and payload.get("http-code", 200) == 200:
-            _LOGGER.info("Login successful - API session established")
-            return
-
-        if status == 401 or error_code == ERROR_INVALID_CREDENTIALS or payload.get("http-code") == 401:
+        # Invalid-credentials responses are classified as auth errors even if
+        # the body is otherwise nonconforming.
+        if (
+            status == 401
+            or error_code == ERROR_INVALID_CREDENTIALS
+            or payload.get("http-code") == 401
+        ):
             _LOGGER.error("Authentication failed: invalid credentials")
             raise JablotronAuthError(f"Login failed: {error_code or f'HTTP {status}'}")
 
-        _LOGGER.error("Login failed due to network/session error: HTTP %s %s", status, error_code or text[:120])
-        raise JablotronSessionError(f"Login failed: HTTP {status} {error_code or ''}".rstrip())
+        if parse_error is not None:
+            _LOGGER.error("Login failed: invalid response: %s", parse_error)
+            raise JablotronSessionError(f"Login failed: {parse_error}") from parse_error
+
+        if status != 200:
+            _LOGGER.error(
+                "Login failed due to network/session error: HTTP %s %s",
+                status,
+                error_code or "",
+            )
+            raise JablotronSessionError(
+                f"Login failed: HTTP {status} {error_code or ''}".rstrip()
+            )
+
+        if payload.get("http-code") != 200:
+            _LOGGER.error(
+                "Login failed: unexpected http-code %r (error: %s)",
+                payload.get("http-code"),
+                error_code or "none",
+            )
+            raise JablotronSessionError(
+                f"Login failed: unexpected API http-code {payload.get('http-code')!r}"
+            )
+
+        if (
+            self.session is None
+            or self.session.closed
+            or len(self.session.cookie_jar) == 0
+        ):
+            _LOGGER.error("Login failed: no session cookie established")
+            raise JablotronSessionError("Login failed: no session cookie established")
+
+        _LOGGER.info("Login successful - API session established")
+        return
 
     # ===== API Methods =====
 
@@ -329,21 +411,22 @@ class JablotronClient:
                     _LOGGER.error("Initial login failed. Will retry in %s minutes.", minutes)
                     raise
 
-        # API call outside lock — cookies are valid and stable across concurrent calls
-        try:
-            result = await api_func()
-            self._next_retry_time = None
-            return result
+            # Keep the lock for the entire call/recovery sequence so no other
+            # request can reset or close the session while this one is in flight.
+            try:
+                result = await api_func()
+                self._next_retry_time = None
+                return result
 
-        except JablotronNetworkError:
-            # Network error during API call - re-raise as-is (transient, no re-login needed)
-            raise
+            except JablotronNetworkError:
+                # Network/transient or malformed-response errors are not
+                # session failures - re-raise as-is (no re-login needed).
+                raise
 
-        except JablotronSessionError as e:
-            # Session error during API call - reset and try immediate re-login
-            _LOGGER.error("Session error detected during API call: %s", e)
+            except JablotronSessionError as e:
+                # Session error during API call - reset and try immediate re-login
+                _LOGGER.error("Session error detected during API call: %s", e)
 
-            async with self._lock:
                 await self._reset_session()
                 _LOGGER.info("Attempting immediate re-login after session error")
                 try:
@@ -360,28 +443,28 @@ class JablotronClient:
                     self._next_retry_time = time.time() + self.retry_delay
                     raise
 
-            # Retry API call outside lock — cookies are now valid
-            if not retry_on_relogin:
-                # The command may or may not have executed before the session
-                # error; retrying could fire it twice. The session itself is
-                # healthy again, so let the caller decide whether to repeat.
-                raise JablotronSessionError(
-                    f"Command not retried after session recovery (non-idempotent): {e}"
-                ) from e
-            try:
-                return await api_func()
-            except JablotronSessionError as retry_err:
-                # Even after a successful re-login the API can keep failing
-                # (sticky expiry) — arm the backoff instead of hammering
-                # re-login on every poll.
-                _LOGGER.error("API call failed again after re-login: %s", retry_err)
-                self._next_retry_time = time.time() + self.retry_delay
-                raise
+                if not retry_on_relogin:
+                    # The command may or may not have executed before the session
+                    # error; retrying could fire it twice. The session itself is
+                    # healthy again, so let the caller decide whether to repeat.
+                    raise JablotronSessionError(
+                        f"Command not retried after session recovery (non-idempotent): {e}"
+                    ) from e
+                try:
+                    return await api_func()
+                except JablotronSessionError as retry_err:
+                    # Even after a successful re-login the API can keep failing
+                    # (sticky expiry) — arm the backoff instead of hammering
+                    # re-login on every poll.
+                    _LOGGER.error("API call failed again after re-login: %s", retry_err)
+                    self._next_retry_time = time.time() + self.retry_delay
+                    raise
 
-        except JablotronError as e:
-            # Catch-all for other Jablotron errors (e.g., JablotronAuthError from api_func)
-            _LOGGER.warning("API call failed: %s", e)
-            raise
+            except JablotronError as e:
+                # Non-session API errors (e.g. JablotronControlError for a
+                # rejected PGM command) propagate without re-login or backoff.
+                _LOGGER.warning("API call failed: %s", e)
+                raise
 
     # ===== Service resolution =====
 
@@ -425,13 +508,29 @@ class JablotronClient:
             data=json.dumps({"list-type": "EXTENDED", "visibility": "VISIBLE"}),
             raise_http_errors=False,
         )
-        payload = self._parse_json_object(text)
-        self._check_api_errors(status, payload, "Service list fetch")
+        payload = self._parse_api_response(status, text, "Service list fetch")
+        if payload.get("status") is False:
+            message = (
+                payload.get("error_message")
+                or payload.get("error_status")
+                or "service list rejected"
+            )
+            _LOGGER.error("Service list fetch failed: %s", message)
+            raise JablotronError(f"Service list fetch failed: {message}")
         if status != 200:
             raise JablotronNetworkError(f"Service list fetch failed: HTTP {status}")
 
-        services = (payload.get("data") or {}).get("services")
-        return services if isinstance(services, list) else []
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            _LOGGER.error("Service list fetch failed: missing data object")
+            raise JablotronNetworkError("Service list fetch failed: missing data object")
+        services = data.get("services")
+        if not isinstance(services, list):
+            _LOGGER.error("Service list fetch failed: missing services list")
+            raise JablotronNetworkError(
+                "Service list fetch failed: missing services list"
+            )
+        return services
 
     # ===== Internal methods =====
 
@@ -463,8 +562,7 @@ class JablotronClient:
             data=body,
             raise_http_errors=False,
         )
-        payload = self._parse_json_object(text)
-        self._check_api_errors(status, payload, "Status fetch")
+        payload = self._parse_api_response(status, text, "Status fetch")
 
         if payload.get("status") is False:
             message = payload.get("error_message") or "unknown error"
@@ -473,10 +571,23 @@ class JablotronClient:
             # with no error code. Route it through session recovery: re-login
             # fixes the session case, and any other cause just fails the
             # retry and arms the retry-delay backoff.
-            _LOGGER.error("Status fetch failed: %s (response: %s)", message, text[:200])
+            _LOGGER.error("Status fetch failed: %s", message)
             raise JablotronSessionError(f"Status fetch failed: {message}")
         if status != 200:
             raise JablotronNetworkError(f"Status fetch failed: HTTP {status}")
+        if payload.get("status") is not True:
+            _LOGGER.error(
+                "Status fetch failed: unexpected status %r", payload.get("status")
+            )
+            raise JablotronNetworkError(
+                "Status fetch failed: response did not report status=true"
+            )
+        data = payload.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("service_data"), list):
+            _LOGGER.error("Status fetch failed: missing data.service_data list")
+            raise JablotronNetworkError(
+                "Status fetch failed: missing data.service_data list"
+            )
 
         # Live thermometer readings — dataUpdate's thermometer block is only
         # a stale cache ("unknown" for online peripheries).
@@ -514,10 +625,20 @@ class JablotronClient:
             data=body,
             raise_http_errors=False,
         )
-        payload = self._parse_json_object(text)
-        self._check_api_errors(status, payload, "Thermometer fetch")
+        payload = self._parse_api_response(status, text, "Thermometer fetch")
+        if payload.get("status") is False:
+            message = (
+                payload.get("error_message")
+                or payload.get("error_status")
+                or "thermometer request rejected"
+            )
+            _LOGGER.error("Thermometer fetch failed: %s", message)
+            raise JablotronNetworkError(f"Thermometer fetch failed: {message}")
         if status != 200:
             raise JablotronNetworkError(f"Thermometer fetch failed: HTTP {status}")
+        if not isinstance(payload.get("data"), dict):
+            _LOGGER.error("Thermometer fetch failed: missing data object")
+            raise JablotronNetworkError("Thermometer fetch failed: missing data object")
         return payload
 
     async def _control_pgm_internal(self, pgm_id: str, status: int) -> dict[str, Any]:
@@ -558,36 +679,55 @@ class JablotronClient:
             data=body,
             raise_http_errors=False,
         )
-        payload = self._parse_json_object(text)
+        payload = self._parse_api_response(http_status, text, "PGM control")
 
-        # A dead session is recoverable via re-login. Other rejections (wrong
-        # code, no permission) also surface as session errors so the existing
-        # backoff and the non-idempotent pulse guard apply.
-        self._check_api_errors(http_status, payload, "PGM control")
-
+        # Session expiry is detected by _parse_api_response above (HTTP 401 /
+        # USER.SESSION.EXPIRED) and recovered via re-login. Other rejections
+        # (wrong code, no permission) are NOT session errors: expiring the
+        # session and arming global retry backoff would be wrong.
         if payload.get("status") is False:
-            message = payload.get("error_message") or payload.get("error_status") or "control rejected"
+            message = (
+                payload.get("error_message")
+                or payload.get("error_status")
+                or "control rejected"
+            )
             _LOGGER.error("PGM control failed for %s: %s", segment_id, message)
-            raise JablotronSessionError(f"PGM control failed: {message}")
+            raise JablotronControlError(f"PGM control failed: {message}")
         if http_status != 200:
             raise JablotronNetworkError(f"PGM control failed: HTTP {http_status}")
+        if payload.get("status") is not True:
+            message = (
+                payload.get("error_message")
+                or payload.get("error_status")
+                or "response did not report status=true"
+            )
+            _LOGGER.error("PGM control failed for %s: %s", segment_id, message)
+            raise JablotronNetworkError(f"PGM control failed: {message}")
 
         return adapt_control_response(status)
 
     async def async_close(self):
         """Log out (best effort) and close the aiohttp session."""
-        if self.session and not self.session.closed and len(self.session.cookie_jar) > 0:
+        async with self._lock:
             try:
-                await self._http_request(
-                    "POST",
-                    API_LOGOUT_URL,
-                    headers=self._form_headers(),
-                    data=urlencode({"system": API_SYSTEM_NAME}),
-                    raise_http_errors=False,
-                    timeout=5,
-                )
-            except JablotronError as err:
-                _LOGGER.debug("Logout failed (ignored): %s", err)
-        if self.session and not self.session.closed:
-            await self.session.close()
-        self.session = None
+                if (
+                    self.session
+                    and not self.session.closed
+                    and len(self.session.cookie_jar) > 0
+                ):
+                    try:
+                        await self._http_request(
+                            "POST",
+                            API_LOGOUT_URL,
+                            headers=self._form_headers(),
+                            data=urlencode({"system": API_SYSTEM_NAME}),
+                            raise_http_errors=False,
+                            timeout=5,
+                        )
+                    except JablotronError as err:
+                        _LOGGER.debug("Logout failed (ignored): %s", err)
+            finally:
+                session = self.session
+                self.session = None
+                if session and not session.closed:
+                    await session.close()
