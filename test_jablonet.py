@@ -6,7 +6,13 @@ this script (like the integration itself) uses the mobile-app API on
 api.jablonet.net.
 
 Usage:
-    python test_jablonet.py <email> <password> [service_id]
+    python test_jablonet.py <email> [password] [service_id]
+    JABLOTRON_PASSWORD=<password> python test_jablonet.py <email> [service_id]
+
+If no password is given (or JABLOTRON_PASSWORD is set), the password is read
+from the JABLOTRON_PASSWORD environment variable or prompted interactively via
+getpass. Passing it as an argument is still supported for backward
+compatibility, but exposes it in shell history and process listings.
 
 What it does (read-only — never triggers PGM outputs):
     1. userAuthorize.json login (api/2.2)
@@ -24,13 +30,18 @@ What it does (read-only — never triggers PGM outputs):
     7. logout.json
 """
 import asyncio
+import getpass
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from urllib.parse import urlencode
 
 import aiohttp
+
+# This is a standalone diagnostic script, not a pytest test module.
+__test__ = False
 
 logging.basicConfig(
     level=logging.DEBUG,
@@ -119,11 +130,27 @@ async def probe(username: str, password: str, service_id_arg: str = ""):
         print_section("STEP 1: userAuthorize.json (login)")
         status, text = await post_json(session, f"{API_BASE}userAuthorize.json",
                                        {"login": username, "password": password})
-        print(f"HTTP {status}: {text[:400]}")
-        payload = json.loads(text) if text.strip() else {}
-        if status != 200 or payload.get("http-code", 200) != 200:
-            codes = [e.get("code") for e in payload.get("errors", []) if isinstance(e, dict)]
-            print(f"\n✗ Login failed (HTTP {status}, codes={codes})")
+        # Never print the raw login response: log status and error codes only.
+        try:
+            parsed = json.loads(text) if text.strip() else None
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            payload = parsed
+            http_code = payload.get("http-code")
+            errors = payload.get("errors")
+            codes = (
+                [str(e.get("code")) for e in errors
+                 if isinstance(e, dict) and e.get("code")]
+                if isinstance(errors, list) else []
+            )
+            print(f"HTTP {status}, api http-code={http_code}, error codes={codes}")
+            if status != 200 or http_code != 200:
+                print(f"\n✗ Login failed (HTTP {status}, api http-code={http_code}, codes={codes})")
+                return
+        else:
+            print(f"HTTP {status}, non-JSON or non-object response")
+            print(f"\n✗ Login failed (HTTP {status}, invalid JSON object)")
             return
         print("✓ Login successful")
 
@@ -145,7 +172,7 @@ async def probe(username: str, password: str, service_id_arg: str = ""):
                     and str(svc.get("status", "")).upper() == "ENABLED":
                 service_id = str(svc.get("service-id"))
         if not service_id:
-            print("\n✗ No service id available (pass one as the third argument)")
+            print("\n✗ No service id available (pass one as an additional argument)")
             return
         print(f"→ Using service_id={service_id}")
 
@@ -235,12 +262,44 @@ async def probe(username: str, password: str, service_id_arg: str = ""):
         await session.close()
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 3 or len(sys.argv) > 4:
-        print("Usage: python test_jablonet.py <email> <password> [service_id]")
-        print("\nExamples:")
-        print("  python test_jablonet.py user@example.com mypassword")
-        print("  python test_jablonet.py user@example.com mypassword 12345")
-        sys.exit(1)
+def parse_cli_args(argv):
+    """Resolve (username, password, service_id) from argv, env or getpass."""
+    args = list(argv)
+    if not 1 <= len(args) <= 3:
+        return None
+    username = args[0]
+    env_password = os.environ.get("JABLOTRON_PASSWORD")
+    if env_password:
+        if len(args) > 2:
+            return None
+        password = env_password
+        service_id = args[1] if len(args) == 2 else ""
+    elif len(args) >= 2:
+        password = args[1]
+        service_id = args[2] if len(args) == 3 else ""
+    else:
+        password = getpass.getpass("Jablotron password: ")
+        service_id = ""
+    if not username or not password:
+        return None
+    return username, password, service_id
 
-    asyncio.run(probe(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else ""))
+
+def print_usage():
+    print("Usage:")
+    print("  python test_jablonet.py <email> [password] [service_id]")
+    print("  JABLOTRON_PASSWORD=<password> python test_jablonet.py <email> [service_id]")
+    print()
+    print("If password is omitted, it is read from JABLOTRON_PASSWORD or prompted via getpass.")
+    print("Examples:")
+    print("  python test_jablonet.py user@example.com")
+    print("  JABLOTRON_PASSWORD=secret python test_jablonet.py user@example.com 12345")
+
+
+if __name__ == "__main__":
+    parsed_args = parse_cli_args(sys.argv[1:])
+    if parsed_args is None:
+        print_usage()
+        sys.exit(1)
+    username, password, service_id = parsed_args
+    asyncio.run(probe(username, password, service_id))

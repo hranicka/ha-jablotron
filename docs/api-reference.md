@@ -43,6 +43,14 @@ The client keeps it in an `aiohttp.CookieJar` for the lifetime of the session.
 > history API on `graph.jablotron.cloud` and is **not** used by this
 > integration.
 
+> **Strict validation (client)**: login success requires HTTP 200, a non-empty
+> JSON object response with `"http-code": 200`, and a session cookie present in
+> the cookie jar. Empty/invalid/non-object JSON, a missing/incorrect
+> `http-code`, a non-200 HTTP status, or a missing cookie raise
+> `JablotronSessionError`. HTTP 401, error code
+> `USER.LOGIN.INVALID-CREDENTIALS`, or a payload `"http-code": 401` raise
+> `JablotronAuthError`.
+
 ### Required headers (all requests)
 
 Imitating the mobile client is mandatory — the API validates vendor headers:
@@ -134,12 +142,24 @@ data=[{"filter_data":[{"data_type":"section"},{"data_type":"pgm"},{"data_type":"
 **Value semantics**:
 
 - `segment_state`: `set` / `unset` / `partialSet` for sections, `set` /
-  `unset` for PGMs. Anything other than `unset` maps to legacy `stav: 1`.
-- `segment_informations[].value`: temperature in °C (first entry is used).
+  `unset` for PGMs. `set` and `partialSet` map to legacy `stav: 1`, `unset`
+  maps to `0`, and any unknown/missing value maps to `None` (Home Assistant
+  shows `unknown`).
+- `segment_informations[].value`: temperature in °C (first numeric entry is used; non-numeric values like `"unknown"` are skipped).
 
 **Adapter**: the response is translated by `v22_adapter.py` into the legacy
 `stav.php`-shaped dict (`sekce`, `pgm`, `teplomery`, `pir`, `permissions`,
-`timeStamp`) that the platforms consume. See "ID Mapping" below.
+`timeStamp`) that the platforms consume. See "ID Mapping" below. The adapter
+matches `service_id` exactly (no fallback to another service's data and raises
+`ValueError` for missing/empty/malformed `service_data`), and denies PGM
+control by default unless explicit account/segment flags allow it.
+
+> **Strict validation (client)**: all API calls parse a non-empty JSON object;
+> empty/invalid/non-object bodies raise `JablotronNetworkError`. For
+> `dataUpdate.json`, `status` must be boolean `true` (any other value raises
+> `JablotronNetworkError`) and `data.service_data` must be a list; an explicit
+> `status: false` raises `JablotronSessionError` so session recovery runs. HTTP
+> 401 or `USER.SESSION.EXPIRED` always raises `JablotronSessionError`.
 
 ### Session expired
 
@@ -151,8 +171,8 @@ triggers the automatic re-login + retry flow.
 | Old (`stav.php`) | v2.2 (`dataUpdate.json`) | Consequence |
 |------------------|--------------------------|-------------|
 | `pir` (PIR motion sensors) | no data_type returns it (probed pir/peripheral/device/camera/window — all empty) | PIR binary sensors are absent; no workaround known |
-| `reaction` per PGM (`pgorSwitchOnOff`/`pgorPulse`) | not reported | all PGMs default to bistable behavior |
-| `permissions` per stateName | replaced by real flags: per-segment `segment_is_controllable` + account-level `service_permissions.controls_pgs` / `service_readonly` | a PGM becomes a switch when it is flagged controllable and a PGM code is configured |
+| `reaction` per PGM (`pgorSwitchOnOff`/`pgorPulse`) | not reported | all PGMs hardcode `pgorSwitchOnOff`; no PGM command is auto-retried after re-login (avoids double-firing pulses) |
+| `permissions` per stateName | replaced by real flags: per-segment `segment_is_controllable` + account-level `service_permissions.controls_pgs` / `service_readonly` | a PGM becomes a switch when it is explicitly flagged controllable/not-readonly, a PGM code is configured, and the segment is controllable |
 | thermometer values | stale `"unknown"` cache in dataUpdate; live values via `thermoDevicesGet.json` (see above) | solved — sensors carry live values + `last-temperature-time` as `ts` |
 | per-item `ts`/`time` timestamps | thermometers: `last-temperature-time`; sections/PGMs: none | PGM/section timestamp attributes absent |
 
@@ -195,7 +215,8 @@ timestamp attribute reveals its staleness.
 
 The client fetches this alongside every `dataUpdate.json` poll; on failure
 it degrades gracefully to the cached dataUpdate values (sensors without a
-cached value are not created).
+cached value are not created). A session error from this request still
+propagates to trigger re-login recovery.
 
 ## Control API (PGM Output)
 
@@ -224,6 +245,15 @@ wrong code), or HTTP 401 when the session died. The client reports success as
 `{"result": <0|1>, "ts": <unix>}` (legacy `ovladani2.php` shape); the
 authoritative new state arrives with the next poll.
 
+> **Control error handling**: a rejected command (`"status": false`) raises
+> `JablotronControlError` — it is not a session error, so the client does
+> **not** reset the session, re-login, or arm the retry backoff. Invalid
+> JSON/missing `status: true`/non-200 HTTP raises `JablotronNetworkError`.
+> HTTP 401 / `USER.SESSION.EXPIRED` is a session error: the client re-logs in,
+> but because v2.2 does not report pulse vs. bistable PGM reactions, PGM
+> commands are never automatically retried after re-login (preventing a pulse
+> from firing twice).
+
 ## PGM ID Mapping
 
 Same numbering as the old web API — entity keys are the segment number minus
@@ -243,9 +273,14 @@ cannot collide.
 ## Test Script
 
 `test_jablonet.py` probes this API with real credentials (login, service list,
-raw `dataUpdate.json` dump, extended data_type probes, and the adapted
-legacy-shape summary). It never triggers control calls:
+raw `dataUpdate.json` dump across API versions, `thermoDevicesGet.json`
+variants, access-token availability, and the adapted legacy-shape summary). It
+never triggers control calls. The login step prints only HTTP status/error
+codes, never the raw response body:
 
 ```bash
-python test_jablonet.py <username> <password> [service_id]
+python test_jablonet.py <username> [password] [service_id]
+# or avoid the password in shell history / be prompted via getpass:
+JABLOTRON_PASSWORD=... python test_jablonet.py <username> [service_id]
+python test_jablonet.py <username>
 ```

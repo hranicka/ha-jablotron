@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.3.0 - 2026-12-23
+
+### Fixed
+
+- Strict MyJABLOTRON API v2.2 response validation (login `http-code` and session cookie, JSON object parsing, `status:true`/`data.service_data` checks) and safe session handling: calls are serialized with an asyncio lock, sessions are cleaned up when setup fails or the entry unloads, and `async_close()` is idempotent.
+- Exact `service_id` matching with no fallback to another service's data; unknown or missing segment states map to `None` instead of reporting on; PGM permissions deny by default unless the account/segment flags explicitly allow control; live thermometer readings are preferred over the stale cache and unknown-only sensors are omitted.
+- Conservative PGM retry policy: v2.2 does not report PGM reaction types, so reactions default to `pgorSwitchOnOff` and no PGM command is retried automatically after re-login (avoiding double-firing pulse outputs). Rejected control commands raise `JablotronControlError` without re-login or retry backoff.
+- Reauth and options flow fixes: duplicate abort handling, credential/service validation, correct reload behavior, input trimming, and a 30-second minimum scan interval.
+
+### Added
+
+- Automated pytest suite covering the v2.2 adapter (state mapping, exact service IDs, permissions, thermometer/thermostat handling, PGM reaction) and client session/response handling (login validation, status fetch, control errors, lock serialization, cleanup).
+- `JABLOTRON_PASSWORD` environment variable / interactive `getpass` support in `test_jablonet.py`; the probe no longer prints raw login response bodies.
+
+### Documentation
+
+- Corrected documentation for configuration storage/security, session recovery and error handling, entity behavior and limitations, API validation, and the v2.2 mobile API implementation. Updated component metadata and READMEs for 0.3.0.
