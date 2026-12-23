@@ -22,14 +22,18 @@ non-browser clients, so there is no browser-style web login.
 - **PGM outputs** — read-only binary sensors by default, or controllable
   switches when a `pgm_code` is configured **and** the Jablotron account and
   segment explicitly allow PGM control
-- **Multi-service support** — optional numeric `service_id` (exact match, no
-  fallback to another service); otherwise the first enabled JA-100 service is
-  auto-discovered
+- **One entry per account / multi-service selection** — a config entry is
+  tied to one Jablotron account email (`unique_id` is the username), so adding
+  another entry for the same email aborts with `already_configured`. The
+  optional numeric `service_id` selects one service/panel for that entry
+  (exact match, no fallback to another service; empty auto-discovers the first
+  enabled JA-100 service). Change `service_id` in Options to switch services
 - **Configurable polling** — scan interval (minimum 30 seconds), request
   timeout, and retry delay
 - **Helper entities/services** — Next Update sensor, Force Update button,
   `jablotron_web.reload` and `jablotron_web.update` services
-- **Optional YAML alternative** — see `docs/static-sensors.md`
+- **Legacy YAML alternative (deprecated, non-functional)** — see
+  `docs/static-sensors.md`; it relied on the closed `www.jablonet.net` web API
 
 ## Limitations
 
@@ -69,19 +73,29 @@ cp -r custom_components/jablotron_web /config/custom_components/
 
 Setup asks for:
 
-1. **Email and password** for your Jablotron account
+1. **Email and password** for your Jablotron account (username is trimmed;
+   password is stored exactly as entered, including any leading/trailing
+   spaces)
 2. **Service ID** (optional): numeric ID for a specific service (house, car,
-   etc.); leave empty to auto-discover the first enabled JA-100 service
-3. **PGM Control Code** (optional): required for PGM switches; without it all
-   PGMs are read-only binary sensors
+   etc.); surrounding whitespace is trimmed. Leave empty to auto-discover the
+   first enabled JA-100 service
+3. **PGM Control Code** (optional): required for PGM switches; surrounding
+   whitespace is trimmed. Without it all PGMs are read-only binary sensors
 4. **Sensor names** (conditional): customize discovered temperature sensors
+
+Only one config entry per Jablotron account email is allowed (`unique_id` is
+the username); adding another entry for the same email aborts with
+`already_configured`. Each entry connects to one service at a time; use the
+optional `service_id` to select it, and change `service_id` in Options to
+switch to another service on the same account.
 
 Options (**Settings → Devices & Services → Jablotron Web → Configure**) let
 you update credentials/service/PGM code (changes to credentials/service are
 validated via the API before saving; blank password keeps the current one;
-input is trimmed) and adjust update interval (min 30 s), request timeout, and
-retry delay. Reauthentication runs automatically when the API rejects
-credentials.
+username/service_id/pgm_code input is trimmed, while non-empty passwords are
+used exactly as entered) and adjust update interval (min 30 s), request
+timeout, and retry delay. Reauthentication runs automatically when the API
+rejects credentials.
 
 ## Services
 
@@ -130,4 +144,4 @@ python test_jablonet.py <username>
 - **[docs/session-management.md](../../docs/session-management.md)** — authentication, validation, recovery, cleanup
 - **[docs/architecture.md](../../docs/architecture.md)** — architecture and data flow
 - **[docs/api-reference.md](../../docs/api-reference.md)** — API endpoints and payload notes
-- **[docs/static-sensors.md](../../docs/static-sensors.md)** — YAML-based REST sensor alternative
+- **[docs/static-sensors.md](../../docs/static-sensors.md)** — Legacy YAML-based REST sensor notes (deprecated, non-functional since the 2026 web rework)

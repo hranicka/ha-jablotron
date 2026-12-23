@@ -18,12 +18,12 @@ Handles the Home Assistant config entry lifecycle: setup, reload, unload. Create
 Two handler classes:
 
 1. **`JablotronConfigFlow`** — initial setup with 2 steps:
-   - `user`: credentials + optional service_id and pgm_code; credentials are tested with `login()` + `get_status()`
+   - `user`: credentials + optional service_id and pgm_code; username, service_id and pgm_code are trimmed while the password is preserved exactly as entered; credentials are tested with `login()` + `get_status()`
    - `sensors`: customize temperature sensor names (auto-discovered from API)
    - `reauth`: triggered automatically when auth fails; pre-fills username, preserves existing `service_id`/`pgm_code`/`sensor_names`, validates against the existing `service_id`, updates `unique_id`/title on username change (with duplicate check), and avoids double reloads (loaded entries reload via the update listener; unloaded entries get a scheduled reload)
 
 2. **`JablotronOptionsFlowHandler`** — post-setup options:
-   - Strips submitted username/password/service_id/pgm_code; empty password keeps the existing one
+   - Trims submitted username/service_id/pgm_code; a non-empty password is used exactly as entered, while an empty password keeps the existing one
    - Validates changed credentials/service via a temporary client (`login()` + `get_status()`) before saving; duplicate username changes are rejected
    - Changes to credentials/service/PGM code and options are written together so the update listener reloads once
    - `scan_interval` must be at least 30 seconds; `timeout` and `retry_delay` are positive integers

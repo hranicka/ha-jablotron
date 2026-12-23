@@ -37,6 +37,10 @@ class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
 
         if user_input is not None:
+            normalized_username = (user_input.get(CONF_USERNAME) or "").strip()
+            # Passwords may legitimately contain leading/trailing whitespace;
+            # preserve them exactly as entered.
+            normalized_password = user_input.get(CONF_PASSWORD, "")
             if self.context.get("entry_id"):
                 # This is a reauth flow
                 reauth_entry = self.hass.config_entries.async_get_entry(
@@ -46,6 +50,8 @@ class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 # the existing entry's service_id instead of auto-discovery.
                 test_input = {
                     **user_input,
+                    CONF_USERNAME: normalized_username,
+                    CONF_PASSWORD: normalized_password,
                     CONF_SERVICE_ID: reauth_entry.data.get(CONF_SERVICE_ID, ""),
                 }
                 try:
@@ -59,8 +65,8 @@ class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "cannot_connect"
                 else:
                     new_data = dict(reauth_entry.data)
-                    new_data[CONF_USERNAME] = user_input[CONF_USERNAME]
-                    new_data[CONF_PASSWORD] = user_input[CONF_PASSWORD]
+                    new_data[CONF_USERNAME] = normalized_username
+                    new_data[CONF_PASSWORD] = normalized_password
 
                     old_username = reauth_entry.data.get(CONF_USERNAME, "")
                     new_username = new_data[CONF_USERNAME]
@@ -92,15 +98,24 @@ class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return self.async_abort(reason="reauth_successful")
             else:
                 # This is a new config flow
+                normalized_input = {
+                    **user_input,
+                    CONF_USERNAME: normalized_username,
+                    CONF_PASSWORD: normalized_password,
+                    CONF_SERVICE_ID: (user_input.get(CONF_SERVICE_ID) or "").strip(),
+                    CONF_PGM_CODE: (user_input.get(CONF_PGM_CODE) or "").strip(),
+                }
                 try:
-                    status = await self._test_credentials(user_input)
+                    status = await self._test_credentials(normalized_input)
 
-                    await self.async_set_unique_id(user_input[CONF_USERNAME])
+                    await self.async_set_unique_id(normalized_input[CONF_USERNAME])
                     self._abort_if_unique_id_configured()
 
                     # Get initial data to discover sensors
                     try:
-                        data = await self._discover_sensors(user_input, status=status)
+                        data = await self._discover_sensors(
+                            normalized_input, status=status
+                        )
                         if data and "teplomery" in data:
                             self._discovered_sensors = {
                                 sensor_id: f"Teploměr {sensor_id}"
@@ -112,7 +127,7 @@ class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         _LOGGER.error("Sensor discovery failed: %s", e)
                         self._discovered_sensors = {}
 
-                    self._user_input = user_input
+                    self._user_input = normalized_input
 
                     # If sensors were discovered, go to a naming step
                     if self._discovered_sensors:
@@ -120,8 +135,8 @@ class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
                     # Otherwise, create entry without custom names
                     return self.async_create_entry(
-                        title=f"Jablotron ({user_input[CONF_USERNAME]})",
-                        data=user_input,
+                        title=f"Jablotron ({normalized_input[CONF_USERNAME]})",
+                        data=normalized_input,
                     )
                 except AbortFlow:
                     raise
@@ -293,7 +308,9 @@ class JablotronOptionsFlowHandler(config_entries.OptionsFlow):
         if user_input is not None:
             errors = {}
             existing_data = self.config_entry.data
-            password_to_use = user_input.get(CONF_PASSWORD, "").strip()
+            password_to_use = user_input.get(CONF_PASSWORD, "")
+            if password_to_use is None:
+                password_to_use = ""
 
             # Build new data dict with updated credentials
             new_data = existing_data.copy()

@@ -7,7 +7,8 @@
 - Strict MyJABLOTRON API v2.2 response validation (login `http-code` and session cookie, JSON object parsing, `status:true`/`data.service_data` checks) and safe session handling: calls are serialized with an asyncio lock, sessions are cleaned up when setup fails or the entry unloads, and `async_close()` is idempotent.
 - Exact `service_id` matching with no fallback to another service's data; unknown or missing segment states map to `None` instead of reporting on; PGM permissions deny by default unless the account/segment flags explicitly allow control; live thermometer readings are preferred over the stale cache and unknown-only sensors are omitted.
 - Conservative PGM retry policy: v2.2 does not report PGM reaction types, so reactions default to `pgorSwitchOnOff` and no PGM command is retried automatically after re-login (avoiding double-firing pulse outputs). Rejected control commands raise `JablotronControlError` without re-login or retry backoff.
-- Reauth and options flow fixes: duplicate abort handling, credential/service validation, correct reload behavior, input trimming, and a 30-second minimum scan interval.
+- Reauth and options flow fixes: duplicate abort handling, credential/service validation, correct reload behavior, input trimming (username/`service_id`/`pgm_code`; passwords preserved), and a 30-second minimum scan interval.
+- Config flow trims whitespace from username, `service_id`, and `pgm_code` during initial setup, reauth, and options, while preserving passwords exactly as entered (including leading/trailing spaces).
 
 ### Added
 
@@ -16,4 +17,4 @@
 
 ### Documentation
 
-- Corrected documentation for configuration storage/security, session recovery and error handling, entity behavior and limitations, API validation, and the v2.2 mobile API implementation. Updated component metadata and READMEs for 0.3.0.
+- Corrected documentation for configuration storage/security, session recovery and error handling, entity behavior and limitations, API validation, and the v2.2 mobile API implementation. Updated component metadata and READMEs for 0.3.0. Documented single-entry-per-account behavior (`unique_id` is the username; one service per entry, changed via Options) and marked the legacy YAML REST sensor approach as deprecated/non-functional.

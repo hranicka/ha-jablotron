@@ -11,10 +11,9 @@ Home Assistant integration for Jablotron JA-100 alarm systems via the MyJABLOTRO
 - Temperature sensors with live `thermoDevicesGet.json` values preferred over the stale cache, customizable names
 - Alarm sections as binary sensors (armed/disarmed)
 - PGM outputs as read-only binary sensors or controllable switches (requires `pgm_code` and explicit Jablotron account/segment permissions); rejected controls error without re-login, and no PGM command is automatically retried after re-login
-- Multi-service support via optional numeric `service_id` (exact match; auto-discovers the first enabled JA-100 service)
+- One config entry per Jablotron account email (`unique_id` is the username); optional numeric `service_id` selects one service/panel per entry (exact match; auto-discovers the first enabled JA-100 service; change `service_id` in Options to switch services)
 - Configurable polling interval (minimum 30 s), request timeout, and retry delay
 - Next Update timestamp sensor, Force Update button, and `jablotron_web.reload` / `jablotron_web.update` services
-- Optional YAML-based REST sensor alternative
 
 ## Limitations
 
@@ -42,18 +41,18 @@ cp -r custom_components/jablotron_web /config/custom_components/
 
 ## Getting Started
 
-- **[docs/configuration.md](docs/configuration.md)** — Full setup guide, config options, multi-service setup, storage security, services reference
+- **[docs/configuration.md](docs/configuration.md)** — Full setup guide, config options, multi-service selection, storage security, services reference
 - **[docs/entities.md](docs/entities.md)** — What entities are created and how they behave
-- **[docs/static-sensors.md](docs/static-sensors.md)** — Alternative YAML-based REST sensor setup
+- **[docs/static-sensors.md](docs/static-sensors.md)** — Legacy YAML-based REST sensor notes (deprecated, non-functional since the 2026 web rework)
 
 ## Documentation
 
 - **[docs/architecture.md](docs/architecture.md)** — System architecture, data flow, component structure
 - **[docs/api-reference.md](docs/api-reference.md)** — Jablotron mobile API reference (auth flow, status, control endpoints, validation notes)
 - **[docs/session-management.md](docs/session-management.md)** — Authentication, validation, session recovery, error handling, cleanup
-- **[docs/configuration.md](docs/configuration.md)** — Setup, options, services, multi-device
+- **[docs/configuration.md](docs/configuration.md)** — Setup, options, services, multi-service accounts
 - **[docs/entities.md](docs/entities.md)** — Entity types, value sources, limitations, custom naming
-- **[docs/static-sensors.md](docs/static-sensors.md)** — YAML-based REST sensor alternative
+- **[docs/static-sensors.md](docs/static-sensors.md)** — Deprecated, non-functional YAML REST sensor notes
 - **[CHANGELOG.md](CHANGELOG.md)** — Release history
 
 ## Testing & Debugging
