@@ -8,9 +8,10 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant import config_entries
-from homeassistant.config_entries import ConfigFlowResult
+from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import AbortFlow
 import homeassistant.helpers.config_validation as cv
 
 from .const import DOMAIN, CONF_SERVICE_ID, CONF_SENSOR_NAMES, CONF_PGM_CODE, DEFAULT_SCAN_INTERVAL, CONF_TIMEOUT, DEFAULT_TIMEOUT, CONF_RETRY_DELAY, DEFAULT_RETRY_DELAY
@@ -41,20 +42,54 @@ class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 reauth_entry = self.hass.config_entries.async_get_entry(
                     self.context["entry_id"]
                 )
+                # The reauth form does not expose service_id; validate against
+                # the existing entry's service_id instead of auto-discovery.
+                test_input = {
+                    **user_input,
+                    CONF_SERVICE_ID: reauth_entry.data.get(CONF_SERVICE_ID, ""),
+                }
                 try:
-                    await self._test_credentials(user_input)
-                    new_data = reauth_entry.data.copy()
-                    new_data.update(user_input)
-                    self.hass.config_entries.async_update_entry(
-                        reauth_entry, data=new_data
-                    )
-                    # The update listener on the entry performs the reload
-                    return self.async_abort(reason="reauth_successful")
+                    await self._test_credentials(test_input)
+                except AbortFlow:
+                    raise
                 except JablotronAuthError:
                     errors["base"] = "invalid_auth"
                 except Exception:
                     _LOGGER.exception("Unexpected exception during reauth")
                     errors["base"] = "cannot_connect"
+                else:
+                    new_data = dict(reauth_entry.data)
+                    new_data[CONF_USERNAME] = user_input[CONF_USERNAME]
+                    new_data[CONF_PASSWORD] = user_input[CONF_PASSWORD]
+
+                    old_username = reauth_entry.data.get(CONF_USERNAME, "")
+                    new_username = new_data[CONF_USERNAME]
+                    update_kwargs: dict[str, Any] = {"data": new_data}
+                    if new_username != old_username:
+                        if any(
+                            entry.entry_id != reauth_entry.entry_id
+                            and entry.unique_id == new_username
+                            for entry in self.hass.config_entries.async_entries(DOMAIN)
+                        ):
+                            return self.async_abort(reason="already_configured")
+                        update_kwargs["unique_id"] = new_username
+                        update_kwargs["title"] = f"Jablotron ({new_username})"
+
+                    self.hass.config_entries.async_update_entry(
+                        reauth_entry, **update_kwargs
+                    )
+
+                    # A loaded entry's update listener (async_reload_entry)
+                    # already schedules a reload after async_update_entry, so
+                    # only schedule one explicitly when the entry is not loaded
+                    # (for example it failed initial setup and has no listener
+                    # registered yet). This avoids double-reloading a healthy
+                    # entry.
+                    if reauth_entry.state is not ConfigEntryState.LOADED:
+                        self.hass.config_entries.async_schedule_reload(
+                            reauth_entry.entry_id
+                        )
+                    return self.async_abort(reason="reauth_successful")
             else:
                 # This is a new config flow
                 try:
@@ -88,6 +123,8 @@ class JablotronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         title=f"Jablotron ({user_input[CONF_USERNAME]})",
                         data=user_input,
                     )
+                except AbortFlow:
+                    raise
                 except JablotronAuthError:
                     errors["base"] = "invalid_auth"
                 except Exception:
@@ -233,7 +270,7 @@ class JablotronOptionsFlowHandler(config_entries.OptionsFlow):
                     default=self.config_entry.options.get(
                         "scan_interval", DEFAULT_SCAN_INTERVAL
                     ),
-                ): cv.positive_int,
+                ): vol.All(cv.positive_int, vol.Range(min=30)),
                 vol.Optional(
                     CONF_TIMEOUT,
                     default=self.config_entry.options.get(
@@ -255,35 +292,60 @@ class JablotronOptionsFlowHandler(config_entries.OptionsFlow):
         """Manage the options."""
         if user_input is not None:
             errors = {}
+            existing_data = self.config_entry.data
             password_to_use = user_input.get(CONF_PASSWORD, "").strip()
 
             # Build new data dict with updated credentials
-            new_data = self.config_entry.data.copy()
+            new_data = existing_data.copy()
             credentials_changed = False
+            username_changed = False
+            new_username = existing_data.get(CONF_USERNAME, "")
 
-            if user_input.get(CONF_USERNAME) and user_input[CONF_USERNAME] != self.config_entry.data.get(CONF_USERNAME):
-                new_data[CONF_USERNAME] = user_input[CONF_USERNAME]
-                credentials_changed = True
+            submitted_username = user_input.get(CONF_USERNAME)
+            if submitted_username is not None:
+                trimmed_username = submitted_username.strip()
+                if (
+                    trimmed_username
+                    and trimmed_username != existing_data.get(CONF_USERNAME, "")
+                ):
+                    new_data[CONF_USERNAME] = trimmed_username
+                    new_username = trimmed_username
+                    credentials_changed = True
+                    username_changed = True
 
             if password_to_use:
                 new_data[CONF_PASSWORD] = password_to_use
-                credentials_changed = True
-            elif user_input.get(CONF_PASSWORD, "") != self.config_entry.data.get(CONF_PASSWORD, ""):
+                if password_to_use != existing_data.get(CONF_PASSWORD, ""):
+                    credentials_changed = True
+            elif user_input.get(CONF_PASSWORD, "") != existing_data.get(
+                CONF_PASSWORD, ""
+            ):
                 _LOGGER.debug(
                     "Password field submitted empty while existing password differs; "
                     "keeping existing password"
                 )
 
-            if CONF_SERVICE_ID in user_input and user_input[CONF_SERVICE_ID] != self.config_entry.data.get(CONF_SERVICE_ID):
-                new_data[CONF_SERVICE_ID] = user_input[CONF_SERVICE_ID]
-                credentials_changed = True
+            if CONF_SERVICE_ID in user_input:
+                service_id = (user_input.get(CONF_SERVICE_ID) or "").strip()
+                if service_id != (existing_data.get(CONF_SERVICE_ID) or ""):
+                    new_data[CONF_SERVICE_ID] = service_id
+                    credentials_changed = True
 
-            if CONF_PGM_CODE in user_input and user_input[CONF_PGM_CODE] != self.config_entry.data.get(CONF_PGM_CODE):
-                new_data[CONF_PGM_CODE] = user_input[CONF_PGM_CODE]
-                credentials_changed = True
+            if CONF_PGM_CODE in user_input:
+                pgm_code = (user_input.get(CONF_PGM_CODE) or "").strip()
+                if pgm_code != (existing_data.get(CONF_PGM_CODE) or ""):
+                    new_data[CONF_PGM_CODE] = pgm_code
+                    credentials_changed = True
+
+            if username_changed and any(
+                entry.entry_id != self.config_entry.entry_id
+                and entry.unique_id == new_username
+                for entry in self.hass.config_entries.async_entries(DOMAIN)
+            ):
+                errors["base"] = "already_configured"
 
             # Validate new credentials before applying
-            if credentials_changed:
+            if credentials_changed and not errors:
                 client = JablotronClient(
                     new_data[CONF_USERNAME],
                     new_data[CONF_PASSWORD],
@@ -308,22 +370,36 @@ class JablotronOptionsFlowHandler(config_entries.OptionsFlow):
                     errors=errors,
                 )
 
-            # Update config entry data if credentials changed; the entry's
-            # update listener performs the reload, so no explicit reload here
+            new_options = {
+                "scan_interval": user_input.get(
+                    "scan_interval", DEFAULT_SCAN_INTERVAL
+                ),
+                "timeout": user_input.get(CONF_TIMEOUT, DEFAULT_TIMEOUT),
+                "retry_delay": user_input.get(
+                    CONF_RETRY_DELAY, DEFAULT_RETRY_DELAY
+                ),
+            }
+
+            # Update config entry data/options in one call when credentials
+            # changed, so the update listener reloads once with both new data
+            # and options. Finishing the options flow will call
+            # async_update_entry with the same options again, which is a no-op
+            # and does not fire the listener a second time.
             if credentials_changed:
+                update_kwargs: dict[str, Any] = {
+                    "data": new_data,
+                    "options": new_options,
+                }
+                if username_changed:
+                    update_kwargs["unique_id"] = new_username
                 self.hass.config_entries.async_update_entry(
-                    self.config_entry, data=new_data
+                    self.config_entry, **update_kwargs
                 )
 
             # Save options (scan_interval, timeout, and retry_delay)
-            # If only options changed, the update listener will handle the reload
             return self.async_create_entry(
                 title="",
-                data={
-                    "scan_interval": user_input.get("scan_interval", DEFAULT_SCAN_INTERVAL),
-                    "timeout": user_input.get(CONF_TIMEOUT, DEFAULT_TIMEOUT),
-                    "retry_delay": user_input.get(CONF_RETRY_DELAY, DEFAULT_RETRY_DELAY),
-                }
+                data=new_options,
             )
 
         return self.async_show_form(

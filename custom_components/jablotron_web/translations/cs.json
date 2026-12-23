@@ -21,6 +21,7 @@
       "invalid_auth": "Neplatné přihlašovací údaje"
     },
     "abort": {
+      "already_configured": "Tento účet je již nakonfigurován",
       "reauth_successful": "Opětovné ověření bylo úspěšné"
     }
   },
@@ -41,6 +42,7 @@
       }
     },
     "error": {
+      "already_configured": "Tento účet je již nakonfigurován",
       "invalid_auth_new": "Nové přihlašovací údaje jsou neplatné. Zkontrolujte prosím e-mail a heslo.",
       "cannot_connect": "Nepodařilo se připojit k Jablotron Cloud"
     }
