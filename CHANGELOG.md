@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2026-12-26
+
+### Added
+
+- Local Home Assistant brand icons (`custom_components/jablotron_web/brand/icon.png`, `icon@2x.png`, `dark_icon.png`, `dark_icon@2x.png`) derived from `logo.png` so Jablotron Cloud displays a native icon in light and dark themes.
 
 ### Changed
 
